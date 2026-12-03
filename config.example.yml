@@ -1,0 +1,39 @@
+# subgate 服务配置示例。复制为 config.yml 放在启动目录（cwd）下，修改后需重启。
+# 完整说明见 DESIGN.md §1–§2。
+
+# 必填。base config 的本地路径或 http(s) URL；本地相对路径相对 cwd 解析。
+base-config: https://example.com/clash/base.yaml
+
+# 监听地址，默认 0.0.0.0:8080。
+listen: 0.0.0.0:8080
+
+# 可选。对外访问地址，可带路径前缀；重写后的 provider url 以此为前缀。
+# 缺省时按请求推导：{X-Forwarded-Proto | http}://{X-Forwarded-Host | Host}
+public-url: https://sub.example.com/clash
+
+# 可选。profile 文件 {p}.yml 所在目录，本地路径或 http(s) URL。
+# 缺省时取 base config 所在目录（本地）或 URL base（在线）。
+profile-dir: ./profiles
+
+# 可选。在线 base/profile 的内存缓存秒数，0 = 不缓存，默认 60。
+cache-ttl: 60
+
+# 可选。拉取 base/profile 时使用的 User-Agent，默认 subgate/<version>。
+user-agent: clash.meta
+
+# 每个 profile 一个独立 token，token 必须全局唯一。
+# profile 名须匹配 ^[A-Za-z0-9_-]{1,64}$。
+profiles:
+  # 不带 p 参数的请求使用 default；它永远直接返回 base config，不能写 merge。
+  # 不配置 default 则不带 p 的请求一律拒绝。
+  default:
+    token: change-me-default-token
+
+  # merge 默认 true：读取 {profile-dir}/work.yml 并 merge 到 base config。
+  work:
+    token: change-me-work-token
+
+  # merge: false 仅做访问控制：不读取 guest.yml，输出与 default 相同。
+  guest:
+    token: change-me-guest-token
+    merge: false
