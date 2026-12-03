@@ -17,11 +17,17 @@ cargo run --release                # 从 cwd 读取 config.yml
 
 服务没有命令行参数，启动时从当前目录读取 `config.yml`，只读一次；文件缺失或校验失败直接退出。日志级别用 `RUST_LOG` 控制，例如 `RUST_LOG=debug`。
 
+### 预编译二进制
+
+[Releases](https://github.com/CzBiX/subgate/releases) 提供 Linux（x86_64 / aarch64，glibc ≥ 2.35）和 macOS（x86_64 / aarch64）的 `tar.gz`，附 `.sha256` 校验文件。
+
 ### Docker
 
+镜像发布在 `ghcr.io/czbix/subgate`，支持 `linux/amd64` 与 `linux/arm64`：`latest` / `X.Y.Z` / `X.Y` / `X` 对应正式版本，`edge` 跟随 `main`。
+
 ```sh
-docker build -t subgate .
-docker run -p 8080:8080 -v "$PWD/conf:/app" subgate
+docker run -p 8080:8080 -v "$PWD/conf:/app" ghcr.io/czbix/subgate
+# 或本地构建：docker build -t subgate .
 ```
 
 `conf/` 下放 `config.yml` 以及本地 base / profile / provider 文件。容器以 uid 65532 运行，挂载的文件需要对它可读，或者加 `--user "$(id -u):$(id -g)"`。

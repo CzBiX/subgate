@@ -76,7 +76,11 @@ docker run -p 8080:8080 -v "$PWD/conf:/app" subgate   # files must be readable b
 ## Runtime/Tooling Preferences
 - Edition 2024 on stable Rust, built with `--locked`. Async is tokio + axum 0.8, with `{param}` path syntax.
 - `reqwest` has default features off and uses only `rustls` + `stream`. Do not pull in native-tls/OpenSSL.
-- There is no rustfmt/clippy config and no CI; the defaults apply.
+- There is no rustfmt/clippy config; the defaults apply.
+- CI lives in `.github/workflows/`:
+  - `ci.yml` (push to `main` / PRs): `cargo fmt --check`, `cargo clippy --all-targets -D warnings`, `cargo test`. Code must stay `cargo fmt`-clean.
+  - `release.yml` (tag `v*`): builds Linux gnu (x86_64/aarch64, on Ubuntu 22.04) and macOS (x86_64/aarch64) tarballs and creates a GitHub Release. The tag must equal `v` + `Cargo.toml` version, otherwise the job fails.
+  - `docker.yml`: builds amd64/arm64 images on separate native runners and merges them into `ghcr.io/czbix/subgate`. `main` publishes `edge`; `vX.Y.Z` publishes `X.Y.Z`, `X.Y`, `X` and `latest`; PRs build without pushing.
 - `.dockerignore` excludes `*.md`.
 
 ## Testing & QA
