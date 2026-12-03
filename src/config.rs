@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::Path;
 use std::time::Duration;
 
 use axum::http::HeaderValue;
-use serde::Deserialize;
+use serde::de::{self, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use subtle::ConstantTimeEq;
 use url::Url;
 
@@ -29,7 +31,7 @@ struct RawConfig {
     cache_ttl: Option<u64>,
     user_agent: Option<String>,
     #[serde(default)]
-    profiles: BTreeMap<String, RawProfile>,
+    profiles: BTreeMap<String, ProfileEntry>,
 }
 
 #[derive(Deserialize)]
@@ -37,6 +39,38 @@ struct RawConfig {
 struct RawProfile {
     token: String,
     merge: Option<bool>,
+}
+
+/// A `profiles` entry: either a bare token string or a full `{ token, merge }` map (design §1).
+struct ProfileEntry(RawProfile);
+
+impl<'de> Deserialize<'de> for ProfileEntry {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct EntryVisitor;
+
+        impl<'de> Visitor<'de> for EntryVisitor {
+            type Value = ProfileEntry;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a token string or a map with `token` and optional `merge`")
+            }
+
+            fn visit_str<E: de::Error>(self, s: &str) -> Result<ProfileEntry, E> {
+                self.visit_string(s.to_owned())
+            }
+
+            fn visit_string<E: de::Error>(self, token: String) -> Result<ProfileEntry, E> {
+                Ok(ProfileEntry(RawProfile { token, merge: None }))
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<ProfileEntry, A::Error> {
+                RawProfile::deserialize(de::value::MapAccessDeserializer::new(map))
+                    .map(ProfileEntry)
+            }
+        }
+
+        d.deserialize_any(EntryVisitor)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -104,7 +138,7 @@ impl Config {
         };
 
         let mut profiles: Vec<Profile> = Vec::with_capacity(raw.profiles.len());
-        for (name, p) in raw.profiles {
+        for (name, ProfileEntry(p)) in raw.profiles {
             if !valid_profile_name(&name) {
                 return Err(err(format!(
                     "profile {name:?}: name must match ^[A-Za-z0-9_-]{{1,64}}$"
@@ -259,6 +293,28 @@ mod tests {
     fn rejects_explicit_merge_on_default() {
         assert!(parse("  default:\n    token: x\n    merge: false\n").is_err());
         assert!(parse("  default:\n    token: x\n    merge: true\n").is_err());
+    }
+
+    #[test]
+    fn accepts_shorthand_token_mixed_with_map() {
+        let c =
+            parse("  default: a\n  work: b\n  guest:\n    token: c\n    merge: false\n").unwrap();
+        let get = |n: &str| c.profiles.iter().find(|p| p.name == n).unwrap();
+        assert_eq!(get("default").token, "a");
+        assert!(!get("default").merge);
+        assert_eq!(get("work").token, "b");
+        assert!(get("work").merge);
+        assert!(!get("guest").merge);
+        assert_eq!(c.authorize(Some("b"), Some("work")).unwrap().name, "work");
+    }
+
+    #[test]
+    fn rejects_bad_shorthand_entries() {
+        assert!(parse("  a: ''\n").is_err());
+        assert!(parse("  a:\n").is_err());
+        assert!(parse("  a: [x]\n").is_err());
+        assert!(parse("  a: x\n  b:\n    token: x\n").is_err());
+        assert!(parse("  a:\n    token: x\n    tokn: y\n").is_err());
     }
 
     #[test]

@@ -19,8 +19,7 @@ cache-ttl: 60                                       # 可选，在线 base/profi
 user-agent: clash.meta                              # 可选，拉取 base/profile 的 UA，默认 subgate/<version>
 
 profiles:
-  default:              # 不带 p 参数时使用
-    token: 9f2c4e...
+  default: 9f2c4e...    # 简写：值为字符串即 token；不带 p 参数时使用
   work:
     token: 7ab1d0...    # merge 默认 true：读取 work.yml 并 merge
   guest:
@@ -31,6 +30,7 @@ profiles:
 - `base-config`、`profile-dir` 为本地相对路径时，相对 cwd 解析。
 - `profile-dir` 缺省时取 base config 所在目录（本地）或 URL base（在线）。
 - `public-url` 缺省时按请求推导：`{X-Forwarded-Proto | http}://{X-Forwarded-Host | Host}`。
+- `profiles` 每项可写成字符串（即 `token`，`merge` 取默认值）或 `{ token, merge }` map，两种写法可混用。
 
 ## 2. Profiles 校验（任一失败即退出）
 

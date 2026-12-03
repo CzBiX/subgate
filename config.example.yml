@@ -23,11 +23,11 @@ user-agent: clash.meta
 
 # 每个 profile 一个独立 token，token 必须全局唯一。
 # profile 名须匹配 ^[A-Za-z0-9_-]{1,64}$。
+# 每项可简写为 token 字符串，或写成 { token, merge } map，两种写法可混用。
 profiles:
   # 不带 p 参数的请求使用 default；它永远直接返回 base config，不能写 merge。
   # 不配置 default 则不带 p 的请求一律拒绝。
-  default:
-    token: change-me-default-token
+  default: change-me-default-token
 
   # merge 默认 true：读取 {profile-dir}/work.yml 并 merge 到 base config。
   work:

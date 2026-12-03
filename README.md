@@ -44,7 +44,7 @@ docker run -p 8080:8080 -v "$PWD/conf:/app" ghcr.io/czbix/subgate
 | `profile-dir` | 否 | base config 所在目录 | `{p}.yml` 所在目录，本地路径或 URL |
 | `cache-ttl` | 否 | `60` | 在线 base/profile 缓存秒数，`0` 不缓存 |
 | `user-agent` | 否 | `subgate/<version>` | 拉取 base/profile 的 UA |
-| `profiles` | 否 | | profile 名 → `{ token, merge }` |
+| `profiles` | 否 | | profile 名 → token 字符串，或 `{ token, merge }`；可混用 |
 
 本地相对路径相对 cwd 解析。
 
