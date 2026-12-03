@@ -60,7 +60,7 @@ docker run -p 8080:8080 -v "$PWD/conf:/app" subgate   # files must be readable b
   - The response body is only the static `message`. URLs, paths, and other details go in `detail`, which is written to the log (5xx `error!`, otherwise `warn!`).
 - **Never leak:**
   - Response bodies contain no original URL or local path.
-  - `access_log` records only method, path, status, and elapsed time, never the query string (it carries the token).
+  - `access_log` records only method, path, the requested profile (`p` or `default`, only if well-formed, auth failures included; via the `LoggedProfile` response extension), status, and elapsed time, never the query string (it carries the token).
 - **Security invariants:**
   - Tokens are compared in constant time across all profiles, with no early exit.
   - Profile names are validated.

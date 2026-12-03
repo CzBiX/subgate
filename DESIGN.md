@@ -174,7 +174,7 @@ url: {public-url}/provider/{rule|proxy}/{percent-encode(name)}?token={token}[&p=
 | 502 | 上游拉取失败 |
 
 - 响应体只给简短文字，**不得包含任何原始 URL 或本地路径**；细节写服务端日志。
-- 访问日志只记录 path，不记录 query string（避免 token 进日志）。
+- 访问日志只记录 method、path、请求的 profile 名（`p`，缺省为 `default`）、状态码与耗时，不记录 query string（避免 token 进日志）；认证失败也记录 profile，但 `p` 不符合 profile 名格式时不记录。
 
 ## 8. 技术选型
 

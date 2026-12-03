@@ -12,7 +12,7 @@ use axum::routing::get;
 use serde::Deserialize;
 use url::Url;
 
-use crate::config::Config;
+use crate::config::{Config, DEFAULT_PROFILE, Profile, valid_profile_name};
 use crate::error::AppError;
 use crate::pipeline::{self, Kind};
 use crate::rewrite::rewrite;
@@ -38,7 +38,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
-/// Logs the path only: the query carries the token.
+/// Requested profile name (`p`, default `default`), attached to the response for `access_log`.
+#[derive(Clone)]
+struct LoggedProfile(String);
+
+/// Logs the path and the requested profile only: the query carries the token.
 async fn access_log(req: Request, next: Next) -> Response {
     let method = req.method().clone();
     let path = req.uri().path().to_owned();
@@ -47,10 +51,22 @@ async fn access_log(req: Request, next: Next) -> Response {
     tracing::info!(
         %method,
         %path,
+        profile = resp.extensions().get::<LoggedProfile>().map(|p| p.0.as_str()),
         status = resp.status().as_u16(),
         elapsed_ms = start.elapsed().as_millis() as u64,
         "request"
     );
+    resp
+}
+
+/// Tags the response (success or error, auth failures included) with the requested
+/// profile name, if it is well-formed; malformed names are never logged.
+fn tag_profile(p: Option<&str>, res: Result<Response, AppError>) -> Response {
+    let mut resp = res.into_response();
+    let name = p.unwrap_or(DEFAULT_PROFILE);
+    if valid_profile_name(name) {
+        resp.extensions_mut().insert(LoggedProfile(name.to_owned()));
+    }
     resp
 }
 
@@ -59,13 +75,25 @@ async fn sub(
     Query(q): Query<AuthQuery>,
     uri: Uri,
     headers: HeaderMap,
+) -> Response {
+    let res = match state.config.authorize(q.token.as_deref(), q.p.as_deref()) {
+        Ok(profile) => render_sub(&state, profile, &uri, &headers).await,
+        Err(e) => Err(e),
+    };
+    tag_profile(q.p.as_deref(), res)
+}
+
+async fn render_sub(
+    state: &AppState,
+    profile: &Profile,
+    uri: &Uri,
+    headers: &HeaderMap,
 ) -> Result<Response, AppError> {
     let config = &state.config;
-    let profile = config.authorize(q.token.as_deref(), q.p.as_deref())?;
     let mut resolved = pipeline::run(config, &state.loader, profile).await?;
     let public = match &config.public_url {
         Some(url) => url.clone(),
-        None => request_origin(&uri, &headers)?,
+        None => request_origin(uri, headers)?,
     };
     rewrite(&mut resolved.config, &public, profile);
     let body = serde_yaml_ng::to_string(&resolved.config)
@@ -86,10 +114,23 @@ async fn provider(
     Path((kind, name)): Path<(String, String)>,
     Query(q): Query<AuthQuery>,
     headers: HeaderMap,
+) -> Response {
+    let res = match state.config.authorize(q.token.as_deref(), q.p.as_deref()) {
+        Ok(profile) => serve_provider(&state, profile, &kind, name, &headers).await,
+        Err(e) => Err(e),
+    };
+    tag_profile(q.p.as_deref(), res)
+}
+
+async fn serve_provider(
+    state: &AppState,
+    profile: &Profile,
+    kind: &str,
+    name: String,
+    headers: &HeaderMap,
 ) -> Result<Response, AppError> {
     let config = &state.config;
-    let profile = config.authorize(q.token.as_deref(), q.p.as_deref())?;
-    let kind = Kind::from_segment(&kind).ok_or_else(|| {
+    let kind = Kind::from_segment(kind).ok_or_else(|| {
         AppError::not_found("provider not found", format!("unknown kind {kind:?}"))
     })?;
     let resolved = pipeline::run(config, &state.loader, profile).await?;
