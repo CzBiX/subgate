@@ -13,7 +13,11 @@ pub struct AppError {
 
 impl AppError {
     pub fn new(status: StatusCode, message: &'static str, detail: impl Into<String>) -> Self {
-        Self { status, message, detail: detail.into() }
+        Self {
+            status,
+            message,
+            detail: detail.into(),
+        }
     }
 
     pub fn bad_request(message: &'static str, detail: impl Into<String>) -> Self {
@@ -44,11 +48,25 @@ impl AppError {
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         if self.status.is_server_error() {
-            tracing::error!(status = self.status.as_u16(), "{}: {}", self.message, self.detail);
+            tracing::error!(
+                status = self.status.as_u16(),
+                "{}: {}",
+                self.message,
+                self.detail
+            );
         } else {
-            tracing::warn!(status = self.status.as_u16(), "{}: {}", self.message, self.detail);
+            tracing::warn!(
+                status = self.status.as_u16(),
+                "{}: {}",
+                self.message,
+                self.detail
+            );
         }
-        (self.status, [(header::CONTENT_TYPE, "text/plain; charset=utf-8")], self.message)
+        (
+            self.status,
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            self.message,
+        )
             .into_response()
     }
 }

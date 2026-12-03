@@ -60,7 +60,9 @@ pub struct Config {
 
 pub fn valid_profile_name(name: &str) -> bool {
     (1..=64).contains(&name.len())
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 fn err(msg: impl Into<String>) -> ConfigError {
@@ -89,22 +91,33 @@ impl Config {
             }
             None => base_config.parent_dir(),
         };
-        let public_url = raw.public_url.as_deref().map(parse_public_url).transpose()?;
+        let public_url = raw
+            .public_url
+            .as_deref()
+            .map(parse_public_url)
+            .transpose()?;
         let user_agent = match raw.user_agent {
-            Some(ua) => HeaderValue::try_from(ua).map_err(|_| err("user-agent: invalid header value"))?,
+            Some(ua) => {
+                HeaderValue::try_from(ua).map_err(|_| err("user-agent: invalid header value"))?
+            }
             None => HeaderValue::from_static(concat!("subgate/", env!("CARGO_PKG_VERSION"))),
         };
 
         let mut profiles: Vec<Profile> = Vec::with_capacity(raw.profiles.len());
         for (name, p) in raw.profiles {
             if !valid_profile_name(&name) {
-                return Err(err(format!("profile {name:?}: name must match ^[A-Za-z0-9_-]{{1,64}}$")));
+                return Err(err(format!(
+                    "profile {name:?}: name must match ^[A-Za-z0-9_-]{{1,64}}$"
+                )));
             }
             if p.token.trim().is_empty() {
                 return Err(err(format!("profile {name:?}: token must not be empty")));
             }
             if let Some(other) = profiles.iter().find(|q| q.token == p.token) {
-                return Err(err(format!("profile {name:?}: token duplicates profile {:?}", other.name)));
+                return Err(err(format!(
+                    "profile {name:?}: token duplicates profile {:?}",
+                    other.name
+                )));
             }
             let merge = if name == DEFAULT_PROFILE {
                 if p.merge.is_some() {
@@ -114,7 +127,11 @@ impl Config {
             } else {
                 p.merge.unwrap_or(true)
             };
-            profiles.push(Profile { name, token: p.token, merge });
+            profiles.push(Profile {
+                name,
+                token: p.token,
+                merge,
+            });
         }
 
         Ok(Self {
@@ -131,11 +148,18 @@ impl Config {
     /// Steps of design §3.1: missing token → 401; unknown token → 403; malformed `p` → 400;
     /// `p` (default: `default`) not matching the token's profile → 403.
     pub fn authorize(&self, token: Option<&str>, p: Option<&str>) -> Result<&Profile, AppError> {
-        let token = token.filter(|t| !t.is_empty()).ok_or_else(AppError::unauthorized)?;
-        let profile = self.find_by_token(token).ok_or_else(|| AppError::forbidden("invalid token"))?;
+        let token = token
+            .filter(|t| !t.is_empty())
+            .ok_or_else(AppError::unauthorized)?;
+        let profile = self
+            .find_by_token(token)
+            .ok_or_else(|| AppError::forbidden("invalid token"))?;
         let name = p.unwrap_or(DEFAULT_PROFILE);
         if !valid_profile_name(name) {
-            return Err(AppError::bad_request("invalid profile name", "invalid profile name"));
+            return Err(AppError::bad_request(
+                "invalid profile name",
+                "invalid profile name",
+            ));
         }
         if profile.name != name {
             return Err(AppError::forbidden("profile mismatch"));
@@ -200,9 +224,19 @@ mod tests {
             Path::new("/"),
         )
         .unwrap();
-        assert_eq!(c.profile_dir, Source::Remote(Url::parse("https://e.com/p/").unwrap()));
-        let c = Config::parse("base-config: https://e.com/clash/base.yaml?k=1\n", Path::new("/")).unwrap();
-        assert_eq!(c.profile_dir, Source::Remote(Url::parse("https://e.com/clash/").unwrap()));
+        assert_eq!(
+            c.profile_dir,
+            Source::Remote(Url::parse("https://e.com/p/").unwrap())
+        );
+        let c = Config::parse(
+            "base-config: https://e.com/clash/base.yaml?k=1\n",
+            Path::new("/"),
+        )
+        .unwrap();
+        assert_eq!(
+            c.profile_dir,
+            Source::Remote(Url::parse("https://e.com/clash/").unwrap())
+        );
     }
 
     #[test]
@@ -233,10 +267,19 @@ mod tests {
         assert_eq!(c.authorize(Some("a"), None).unwrap().name, "default");
         assert_eq!(c.authorize(Some("b"), Some("work")).unwrap().name, "work");
         assert_eq!(status(c.authorize(None, None)), StatusCode::UNAUTHORIZED);
-        assert_eq!(status(c.authorize(Some("zzz"), None)), StatusCode::FORBIDDEN);
+        assert_eq!(
+            status(c.authorize(Some("zzz"), None)),
+            StatusCode::FORBIDDEN
+        );
         assert_eq!(status(c.authorize(Some("b"), None)), StatusCode::FORBIDDEN);
-        assert_eq!(status(c.authorize(Some("a"), Some("work"))), StatusCode::FORBIDDEN);
-        assert_eq!(status(c.authorize(Some("b"), Some("../work"))), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            status(c.authorize(Some("a"), Some("work"))),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            status(c.authorize(Some("b"), Some("../work"))),
+            StatusCode::BAD_REQUEST
+        );
     }
 
     #[test]

@@ -16,7 +16,8 @@ pub fn merge(mut base: Mapping, profile: Mapping) -> Result<Mapping, MergeError>
     let mut inserts: Vec<Inserts> = Vec::new();
     for (key, value) in profile {
         let special = key.as_str().and_then(|k| {
-            let (is_prepend, target) = match (k.strip_prefix("prepend-"), k.strip_prefix("append-")) {
+            let (is_prepend, target) = match (k.strip_prefix("prepend-"), k.strip_prefix("append-"))
+            {
                 (Some(t), _) => (true, t),
                 (_, Some(t)) => (false, t),
                 _ => return None,
@@ -30,7 +31,10 @@ pub fn merge(mut base: Mapping, profile: Mapping) -> Result<Mapping, MergeError>
         let idx = match inserts.iter().position(|i| i.key == target) {
             Some(idx) => idx,
             None => {
-                inserts.push(Inserts { key: target, ..Default::default() });
+                inserts.push(Inserts {
+                    key: target,
+                    ..Default::default()
+                });
                 inserts.len() - 1
             }
         };
@@ -42,7 +46,12 @@ pub fn merge(mut base: Mapping, profile: Mapping) -> Result<Mapping, MergeError>
         }
     }
 
-    for Inserts { key, prepend, append } in inserts {
+    for Inserts {
+        key,
+        prepend,
+        append,
+    } in inserts
+    {
         let middle = match base.get_mut(key.as_str()).map(std::mem::take) {
             None => Vec::new(),
             Some(Value::Sequence(seq)) => seq,
@@ -100,7 +109,9 @@ mod tests {
         .unwrap();
         assert_eq!(
             out,
-            map("a: 1\ndns:\n  enable: true\n  nameserver: [x]\n  fallback-filter:\n    geoip: true\n    geoip-code: CN\n  enhanced-mode: fake-ip\nz: 2\nnew: 3\n")
+            map(
+                "a: 1\ndns:\n  enable: true\n  nameserver: [x]\n  fallback-filter:\n    geoip: true\n    geoip-code: CN\n  enhanced-mode: fake-ip\nz: 2\nnew: 3\n"
+            )
         );
         let keys: Vec<_> = out.keys().map(|k| k.as_str().unwrap()).collect();
         assert_eq!(keys, ["a", "dns", "z", "new"]);
@@ -108,14 +119,26 @@ mod tests {
 
     #[test]
     fn arrays_are_replaced() {
-        assert_eq!(merged("rules: [a, b]\n", "rules: [c]\n").unwrap(), map("rules: [c]\n"));
+        assert_eq!(
+            merged("rules: [a, b]\n", "rules: [c]\n").unwrap(),
+            map("rules: [c]\n")
+        );
     }
 
     #[test]
     fn type_conflicts_and_null_override() {
-        assert_eq!(merged("dns: {enable: true}\n", "dns: [x]\n").unwrap(), map("dns: [x]\n"));
-        assert_eq!(merged("dns: 1\n", "dns: {a: 1}\n").unwrap(), map("dns: {a: 1}\n"));
-        assert_eq!(merged("dns: {enable: true}\n", "dns: null\n").unwrap(), map("dns: null\n"));
+        assert_eq!(
+            merged("dns: {enable: true}\n", "dns: [x]\n").unwrap(),
+            map("dns: [x]\n")
+        );
+        assert_eq!(
+            merged("dns: 1\n", "dns: {a: 1}\n").unwrap(),
+            map("dns: {a: 1}\n")
+        );
+        assert_eq!(
+            merged("dns: {enable: true}\n", "dns: null\n").unwrap(),
+            map("dns: null\n")
+        );
     }
 
     #[test]
@@ -125,7 +148,10 @@ mod tests {
             "append-rules: [c]\nprepend-rules: [a]\nrules: [m]\nappend-proxy-groups: [g]\n",
         )
         .unwrap();
-        assert_eq!(out, map("rules: [a, m, c]\nproxies: [p1]\nproxy-groups: [g]\n"));
+        assert_eq!(
+            out,
+            map("rules: [a, m, c]\nproxies: [p1]\nproxy-groups: [g]\n")
+        );
     }
 
     #[test]
@@ -136,8 +162,14 @@ mod tests {
 
     #[test]
     fn non_sequence_targets_fail() {
-        assert_eq!(merged("rules: {a: 1}\n", "prepend-rules: [a]\n"), Err(MergeError("rules".into())));
-        assert_eq!(merged("rules: []\n", "append-rules: x\n"), Err(MergeError("append-rules".into())));
+        assert_eq!(
+            merged("rules: {a: 1}\n", "prepend-rules: [a]\n"),
+            Err(MergeError("rules".into()))
+        );
+        assert_eq!(
+            merged("rules: []\n", "append-rules: x\n"),
+            Err(MergeError("append-rules".into()))
+        );
         assert_eq!(
             merged("rules: []\n", "rules: 1\nprepend-rules: [a]\n"),
             Err(MergeError("rules".into()))

@@ -7,7 +7,11 @@ use crate::config::{DEFAULT_PROFILE, Profile};
 use crate::pipeline::{Kind, provider_name, provider_url};
 
 /// Everything except RFC 3986 unreserved characters.
-const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
+const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
 
 /// `{public}/provider/{kind}/{name}?token=..[&p=..]`.
 pub fn provider_link(public: &Url, kind: Kind, name: &str, profile: &Profile) -> String {
@@ -28,7 +32,9 @@ pub fn provider_link(public: &Url, kind: Kind, name: &str, profile: &Profile) ->
 /// Points every provider with a string `url` at this service (design §4.5).
 pub fn rewrite(config: &mut Mapping, public: &Url, profile: &Profile) {
     for kind in Kind::ALL {
-        let Some(Value::Mapping(providers)) = config.get_mut(kind.key()) else { continue };
+        let Some(Value::Mapping(providers)) = config.get_mut(kind.key()) else {
+            continue;
+        };
         for (key, provider) in providers.iter_mut() {
             if provider_url(provider).is_none() {
                 continue;
@@ -45,7 +51,11 @@ mod tests {
     use super::*;
 
     fn profile(name: &str) -> Profile {
-        Profile { name: name.into(), token: "t k&".into(), merge: true }
+        Profile {
+            name: name.into(),
+            token: "t k&".into(),
+            merge: true,
+        }
     }
 
     #[test]
@@ -68,11 +78,24 @@ mod tests {
             "rule-providers:\n  a: {type: http, url: https://secret/a, interval: 1}\n  f: {type: file, path: ./f.yaml}\nproxy-providers:\n  1: {type: http, url: ./p.yaml, health-check: {url: https://hc}}\n",
         )
         .unwrap();
-        rewrite(&mut c, &Url::parse("http://h").unwrap(), &profile("default"));
-        assert_eq!(c["rule-providers"]["a"]["url"], Value::from("http://h/provider/rule/a?token=t+k%26"));
+        rewrite(
+            &mut c,
+            &Url::parse("http://h").unwrap(),
+            &profile("default"),
+        );
+        assert_eq!(
+            c["rule-providers"]["a"]["url"],
+            Value::from("http://h/provider/rule/a?token=t+k%26")
+        );
         assert_eq!(c["rule-providers"]["a"]["interval"], Value::from(1));
         assert_eq!(c["rule-providers"]["f"].get("url"), None);
-        assert_eq!(c["proxy-providers"][1]["url"], Value::from("http://h/provider/proxy/1?token=t+k%26"));
-        assert_eq!(c["proxy-providers"][1]["health-check"]["url"], Value::from("https://hc"));
+        assert_eq!(
+            c["proxy-providers"][1]["url"],
+            Value::from("http://h/provider/proxy/1?token=t+k%26")
+        );
+        assert_eq!(
+            c["proxy-providers"][1]["health-check"]["url"],
+            Value::from("https://hc")
+        );
     }
 }

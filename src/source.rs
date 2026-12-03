@@ -15,8 +15,11 @@ use crate::error::AppError;
 pub const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Upstream response headers passed through to the client (design §6).
-pub const PASSTHROUGH_HEADERS: [&str; 3] =
-    ["subscription-userinfo", "profile-update-interval", "content-disposition"];
+pub const PASSTHROUGH_HEADERS: [&str; 3] = [
+    "subscription-userinfo",
+    "profile-update-interval",
+    "content-disposition",
+];
 
 /// Where a config document (base config or `{p}.yml`) lives.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,7 +34,10 @@ pub enum Target {
     Remote(Url),
     /// `path` must stay inside `root` (the declaring document's directory) after canonicalization;
     /// checked by [`read_local_provider`].
-    Local { path: PathBuf, root: PathBuf },
+    Local {
+        path: PathBuf,
+        root: PathBuf,
+    },
 }
 
 impl Source {
@@ -75,7 +81,10 @@ impl Source {
     pub fn resolve_ref(&self, s: &str) -> Result<Target, String> {
         match Url::parse(s) {
             Ok(url) if matches!(url.scheme(), "http" | "https") => Ok(Target::Remote(url)),
-            Ok(url) => Err(format!("unsupported provider url scheme {:?}", url.scheme())),
+            Ok(url) => Err(format!(
+                "unsupported provider url scheme {:?}",
+                url.scheme()
+            )),
             Err(url::ParseError::RelativeUrlWithoutBase) => {
                 if s.is_empty() {
                     return Err("empty provider url".to_owned());
@@ -90,7 +99,10 @@ impl Source {
                         .map_err(|e| format!("cannot join provider url {s:?}: {e}")),
                     Self::Local(doc) => {
                         let root = doc.parent().unwrap_or(Path::new("")).to_path_buf();
-                        Ok(Target::Local { path: root.join(s), root })
+                        Ok(Target::Local {
+                            path: root.join(s),
+                            root,
+                        })
                     }
                 }
             }
@@ -115,8 +127,12 @@ pub async fn read_local_provider(path: &Path, root: &Path) -> Result<Vec<u8>, Ap
             AppError::internal("cannot read provider", format!("{}: {e}", p.display()))
         }
     };
-    let root = tokio::fs::canonicalize(root).await.map_err(|e| io_err(e, root))?;
-    let real = tokio::fs::canonicalize(path).await.map_err(|e| io_err(e, path))?;
+    let root = tokio::fs::canonicalize(root)
+        .await
+        .map_err(|e| io_err(e, root))?;
+    let real = tokio::fs::canonicalize(path)
+        .await
+        .map_err(|e| io_err(e, path))?;
     if !real.starts_with(&root) {
         return Err(AppError::bad_request(
             "unsupported provider url",
@@ -159,8 +175,15 @@ pub struct Loader {
 
 impl Loader {
     pub fn new(user_agent: HeaderValue, ttl: Duration) -> reqwest::Result<Self> {
-        let client = reqwest::Client::builder().timeout(UPSTREAM_TIMEOUT).build()?;
-        Ok(Self { client, user_agent, ttl, cache: Mutex::new(HashMap::new()) })
+        let client = reqwest::Client::builder()
+            .timeout(UPSTREAM_TIMEOUT)
+            .build()?;
+        Ok(Self {
+            client,
+            user_agent,
+            ttl,
+            cache: Mutex::new(HashMap::new()),
+        })
     }
 
     pub fn client(&self) -> &reqwest::Client {
@@ -170,13 +193,18 @@ impl Loader {
     pub async fn load(&self, src: &Source) -> Result<Arc<Fetched>, AppError> {
         match src {
             Source::Local(path) => match tokio::fs::read(path).await {
-                Ok(body) => Ok(Arc::new(Fetched { body: body.into(), headers: HeaderMap::new() })),
-                Err(e) if e.kind() == ErrorKind::NotFound => {
-                    Err(AppError::not_found("config not found", format!("{}: {e}", describe(src))))
-                }
-                Err(e) => {
-                    Err(AppError::internal("cannot read config", format!("{}: {e}", describe(src))))
-                }
+                Ok(body) => Ok(Arc::new(Fetched {
+                    body: body.into(),
+                    headers: HeaderMap::new(),
+                })),
+                Err(e) if e.kind() == ErrorKind::NotFound => Err(AppError::not_found(
+                    "config not found",
+                    format!("{}: {e}", describe(src)),
+                )),
+                Err(e) => Err(AppError::internal(
+                    "cannot read config",
+                    format!("{}: {e}", describe(src)),
+                )),
             },
             Source::Remote(url) => {
                 if let Some(hit) = self.cached(url) {
@@ -187,7 +215,13 @@ impl Loader {
                     let now = Instant::now();
                     let mut cache = self.cache.lock().unwrap();
                     cache.retain(|_, e| now.duration_since(e.at) < self.ttl);
-                    cache.insert(url.clone(), CacheEntry { at: now, data: data.clone() });
+                    cache.insert(
+                        url.clone(),
+                        CacheEntry {
+                            at: now,
+                            data: data.clone(),
+                        },
+                    );
                 }
                 Ok(data)
             }
@@ -199,7 +233,10 @@ impl Loader {
             return None;
         }
         let cache = self.cache.lock().unwrap();
-        cache.get(url).filter(|e| e.at.elapsed() < self.ttl).map(|e| e.data.clone())
+        cache
+            .get(url)
+            .filter(|e| e.at.elapsed() < self.ttl)
+            .map(|e| e.data.clone())
     }
 
     async fn fetch(&self, url: &Url) -> Result<Fetched, AppError> {
@@ -212,13 +249,21 @@ impl Loader {
             .map_err(|e| AppError::bad_gateway(format!("{url}: {e}")))?;
         let status = resp.status();
         if status == StatusCode::NOT_FOUND {
-            return Err(AppError::not_found("config not found", format!("{url}: upstream 404")));
+            return Err(AppError::not_found(
+                "config not found",
+                format!("{url}: upstream 404"),
+            ));
         }
         if !status.is_success() {
-            return Err(AppError::bad_gateway(format!("{url}: upstream status {status}")));
+            return Err(AppError::bad_gateway(format!(
+                "{url}: upstream status {status}"
+            )));
         }
         let headers = pick_headers(resp.headers(), &PASSTHROUGH_HEADERS);
-        let body = resp.bytes().await.map_err(|e| AppError::bad_gateway(format!("{url}: {e}")))?;
+        let body = resp
+            .bytes()
+            .await
+            .map_err(|e| AppError::bad_gateway(format!("{url}: {e}")))?;
         Ok(Fetched { body, headers })
     }
 }
@@ -253,15 +298,30 @@ mod tests {
         let doc = Source::Local("/srv/conf/base.yml".into());
         assert_eq!(
             doc.resolve_ref("rules/a.yaml").unwrap(),
-            Target::Local { path: "/srv/conf/rules/a.yaml".into(), root: "/srv/conf".into() }
+            Target::Local {
+                path: "/srv/conf/rules/a.yaml".into(),
+                root: "/srv/conf".into()
+            }
         );
     }
 
     #[test]
     fn rejects_unsupported_forms() {
-        for doc in [remote("https://e.com/base.yaml"), Source::Local("/srv/base.yml".into())] {
-            for bad in ["/etc/passwd", "//evil.com/x", "file:///etc/passwd", "ftp://e.com/x", ""] {
-                assert!(doc.resolve_ref(bad).is_err(), "{bad:?} accepted for {doc:?}");
+        for doc in [
+            remote("https://e.com/base.yaml"),
+            Source::Local("/srv/base.yml".into()),
+        ] {
+            for bad in [
+                "/etc/passwd",
+                "//evil.com/x",
+                "file:///etc/passwd",
+                "ftp://e.com/x",
+                "",
+            ] {
+                assert!(
+                    doc.resolve_ref(bad).is_err(),
+                    "{bad:?} accepted for {doc:?}"
+                );
             }
         }
     }
@@ -269,7 +329,9 @@ mod tests {
     #[test]
     fn child_and_parent() {
         assert_eq!(
-            Source::parse_dir("https://e.com/p", Path::new("/")).unwrap().child("work.yml"),
+            Source::parse_dir("https://e.com/p", Path::new("/"))
+                .unwrap()
+                .child("work.yml"),
             remote("https://e.com/p/work.yml")
         );
         assert!(Source::parse("file:///x", Path::new("/")).is_err());
@@ -285,18 +347,29 @@ mod tests {
         let doc = Source::Local(conf.join("base.yml"));
 
         let read = |rel: &'static str| {
-            let Target::Local { path, root } = doc.resolve_ref(rel).unwrap() else { unreachable!() };
+            let Target::Local { path, root } = doc.resolve_ref(rel).unwrap() else {
+                unreachable!()
+            };
             async move { read_local_provider(&path, &root).await }
         };
         assert_eq!(read("rules/a.yaml").await.unwrap(), b"payload: []");
         assert_eq!(read("rules/../rules/a.yaml").await.unwrap(), b"payload: []");
-        assert_eq!(read("../secret").await.unwrap_err().status, StatusCode::BAD_REQUEST);
-        assert_eq!(read("missing.yaml").await.unwrap_err().status, StatusCode::NOT_FOUND);
+        assert_eq!(
+            read("../secret").await.unwrap_err().status,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            read("missing.yaml").await.unwrap_err().status,
+            StatusCode::NOT_FOUND
+        );
 
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(tmp.path().join("secret"), conf.join("link")).unwrap();
-            assert_eq!(read("link").await.unwrap_err().status, StatusCode::BAD_REQUEST);
+            assert_eq!(
+                read("link").await.unwrap_err().status,
+                StatusCode::BAD_REQUEST
+            );
         }
     }
 }

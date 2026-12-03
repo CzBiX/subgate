@@ -18,7 +18,10 @@ async fn spawn(app: Router) -> SocketAddr {
 }
 
 async fn upstream_provider(headers: HeaderMap) -> impl IntoResponse {
-    let ua = headers.get(header::USER_AGENT).map(|v| v.to_str().unwrap().to_owned()).unwrap_or_default();
+    let ua = headers
+        .get(header::USER_AGENT)
+        .map(|v| v.to_str().unwrap().to_owned())
+        .unwrap_or_default();
     (
         [
             ("content-type", "application/yaml"),
@@ -32,7 +35,11 @@ async fn upstream_provider(headers: HeaderMap) -> impl IntoResponse {
 async fn upstream_base(headers: HeaderMap) -> impl IntoResponse {
     assert_eq!(headers[header::USER_AGENT], "clash.meta");
     (
-        [("subscription-userinfo", "total=10"), ("profile-update-interval", "24"), ("x-internal", "leak")],
+        [
+            ("subscription-userinfo", "total=10"),
+            ("profile-update-interval", "24"),
+            ("x-internal", "leak"),
+        ],
         "rule-providers:\n  r: {type: http, behavior: domain, url: rules/r.yaml}\n",
     )
 }
@@ -41,7 +48,10 @@ async fn mock_upstream() -> SocketAddr {
     spawn(
         Router::new()
             .route("/secret/up.yaml", get(upstream_provider))
-            .route("/secret/down.yaml", get(|| async { StatusCode::INTERNAL_SERVER_ERROR }))
+            .route(
+                "/secret/down.yaml",
+                get(|| async { StatusCode::INTERNAL_SERVER_ERROR }),
+            )
             .route("/remote/base.yml", get(upstream_base)),
     )
     .await
@@ -61,7 +71,12 @@ fn write(dir: &Path, rel: &str, content: &str) {
 }
 
 async fn get_text(url: &str) -> (StatusCode, HeaderMap, String) {
-    let resp = reqwest::Client::new().get(url).header("user-agent", "mihomo/1.19").send().await.unwrap();
+    let resp = reqwest::Client::new()
+        .get(url)
+        .header("user-agent", "mihomo/1.19")
+        .send()
+        .await
+        .unwrap();
     let status = resp.status();
     let headers = resp.headers().clone();
     (status, headers, resp.text().await.unwrap())
@@ -101,22 +116,52 @@ async fn local_base_with_profile() {
     }
     let cfg: serde_yaml_ng::Value = serde_yaml_ng::from_str(&body).unwrap();
     let rp = &cfg["rule-providers"];
-    assert_eq!(rp["local"]["url"], "https://sub.example.com/clash/provider/rule/local?token=wtok&p=work");
+    assert_eq!(
+        rp["local"]["url"],
+        "https://sub.example.com/clash/provider/rule/local?token=wtok&p=work"
+    );
     assert_eq!(rp["local"]["interval"], 60);
-    assert_eq!(rp["corp"]["url"], "https://sub.example.com/clash/provider/rule/corp?token=wtok&p=work");
+    assert_eq!(
+        rp["corp"]["url"],
+        "https://sub.example.com/clash/provider/rule/corp?token=wtok&p=work"
+    );
     assert_eq!(rp["inline"].get("url"), None);
-    assert_eq!(cfg["proxy-providers"]["sub"]["url"], "https://sub.example.com/clash/provider/proxy/sub?token=wtok&p=work");
-    assert_eq!(cfg["proxy-providers"]["sub"]["health-check"]["url"], "https://hc.example/gen");
+    assert_eq!(
+        cfg["proxy-providers"]["sub"]["url"],
+        "https://sub.example.com/clash/provider/proxy/sub?token=wtok&p=work"
+    );
+    assert_eq!(
+        cfg["proxy-providers"]["sub"]["health-check"]["url"],
+        "https://hc.example/gen"
+    );
     assert_eq!(cfg["rules"][0], "DOMAIN-SUFFIX,corp.example.com,DIRECT");
 
     // /provider: local file from base dir, local file relative to profile, traversal rejected.
     let p = |rest: &str| format!("{base}/provider/{rest}");
-    assert_eq!(get_text(&p("rule/local?token=wtok&p=work")).await.2, "payload: [local.com]\n");
-    assert_eq!(get_text(&p("rule/corp?token=wtok&p=work")).await.2, "payload: [corp.example.com]\n");
-    assert_eq!(get_text(&p("rule/evil?token=wtok&p=work")).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(get_text(&p("rule/corp?token=dtok")).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(get_text(&p("rule/nope?token=dtok")).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(get_text(&p("bogus/local?token=dtok")).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        get_text(&p("rule/local?token=wtok&p=work")).await.2,
+        "payload: [local.com]\n"
+    );
+    assert_eq!(
+        get_text(&p("rule/corp?token=wtok&p=work")).await.2,
+        "payload: [corp.example.com]\n"
+    );
+    assert_eq!(
+        get_text(&p("rule/evil?token=wtok&p=work")).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        get_text(&p("rule/corp?token=dtok")).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        get_text(&p("rule/nope?token=dtok")).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        get_text(&p("bogus/local?token=dtok")).await.0,
+        StatusCode::NOT_FOUND
+    );
 
     // Remote provider: client UA forwarded, selected headers passed through, body streamed.
     let (status, headers, body) = get_text(&p("rule/remote?token=dtok")).await;
@@ -125,7 +170,10 @@ async fn local_base_with_profile() {
     assert_eq!(headers[header::CONTENT_TYPE], "application/yaml");
     assert_eq!(headers["subscription-userinfo"], "upload=1; download=2");
     assert!(headers.get("x-internal").is_none());
-    assert_eq!(get_text(&p("proxy/sub?token=gtok&p=guest")).await.0, StatusCode::OK);
+    assert_eq!(
+        get_text(&p("proxy/sub?token=gtok&p=guest")).await.0,
+        StatusCode::OK
+    );
     let (status, _, body) = get_text(&p("rule/down?token=dtok")).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert!(!body.contains("secret"));
@@ -136,14 +184,32 @@ async fn local_base_with_profile() {
     assert!(!body.contains("corp"));
     let (_, _, body) = get_text(&format!("{base}/sub?token=dtok")).await;
     let cfg: serde_yaml_ng::Value = serde_yaml_ng::from_str(&body).unwrap();
-    assert_eq!(cfg["rule-providers"]["local"]["url"], "https://sub.example.com/clash/provider/rule/local?token=dtok");
+    assert_eq!(
+        cfg["rule-providers"]["local"]["url"],
+        "https://sub.example.com/clash/provider/rule/local?token=dtok"
+    );
 
     // Auth.
-    assert_eq!(get_text(&format!("{base}/sub")).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(get_text(&format!("{base}/sub?token=nope")).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(get_text(&format!("{base}/sub?token=wtok")).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(get_text(&format!("{base}/sub?token=wtok&p=../x")).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(get_text(&p("rule/local?token=gtok")).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        get_text(&format!("{base}/sub")).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        get_text(&format!("{base}/sub?token=nope")).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        get_text(&format!("{base}/sub?token=wtok")).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        get_text(&format!("{base}/sub?token=wtok&p=../x")).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        get_text(&p("rule/local?token=gtok")).await.0,
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(get_text(&format!("{base}/healthz")).await.0, StatusCode::OK);
 }
 
@@ -169,11 +235,20 @@ async fn remote_base_headers_and_derived_public_url() {
     assert_eq!(resp.headers()["profile-update-interval"], "24");
     assert!(resp.headers().get("x-internal").is_none());
     let cfg: serde_yaml_ng::Value = serde_yaml_ng::from_str(&resp.text().await.unwrap()).unwrap();
-    assert_eq!(cfg["rule-providers"]["r"]["url"], "https://sub.example.org/provider/rule/r?token=d");
+    assert_eq!(
+        cfg["rule-providers"]["r"]["url"],
+        "https://sub.example.org/provider/rule/r?token=d"
+    );
 
     let (_, _, body) = get_text(&format!("{base}/sub?token=d")).await;
-    assert!(body.contains(&format!("{base}/provider/rule/r?token=d")), "{body}");
+    assert!(
+        body.contains(&format!("{base}/provider/rule/r?token=d")),
+        "{body}"
+    );
 
     // Profile file missing upstream → 404.
-    assert_eq!(get_text(&format!("{base}/sub?token=w&p=work")).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        get_text(&format!("{base}/sub?token=w&p=work")).await.0,
+        StatusCode::NOT_FOUND
+    );
 }

@@ -74,7 +74,10 @@ async fn sub(
     let mut resp = body.into_response();
     let out = resp.headers_mut();
     out.extend(resolved.base_headers);
-    out.insert(CONTENT_TYPE, HeaderValue::from_static("text/yaml; charset=utf-8"));
+    out.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("text/yaml; charset=utf-8"),
+    );
     Ok(resp)
 }
 
@@ -86,8 +89,9 @@ async fn provider(
 ) -> Result<Response, AppError> {
     let config = &state.config;
     let profile = config.authorize(q.token.as_deref(), q.p.as_deref())?;
-    let kind = Kind::from_segment(&kind)
-        .ok_or_else(|| AppError::not_found("provider not found", format!("unknown kind {kind:?}")))?;
+    let kind = Kind::from_segment(&kind).ok_or_else(|| {
+        AppError::not_found("provider not found", format!("unknown kind {kind:?}"))
+    })?;
     let resolved = pipeline::run(config, &state.loader, profile).await?;
     let target = resolved.targets.get(&(kind, name.clone())).ok_or_else(|| {
         AppError::not_found("provider not found", format!("{} {name:?}", kind.key()))
@@ -99,10 +103,15 @@ async fn provider(
             if let Some(ua) = headers.get(USER_AGENT) {
                 req = req.header(USER_AGENT, ua);
             }
-            let upstream = req.send().await.map_err(|e| AppError::bad_gateway(format!("{url}: {e}")))?;
+            let upstream = req
+                .send()
+                .await
+                .map_err(|e| AppError::bad_gateway(format!("{url}: {e}")))?;
             let status = upstream.status();
             if !status.is_success() {
-                return Err(AppError::bad_gateway(format!("{url}: upstream status {status}")));
+                return Err(AppError::bad_gateway(format!(
+                    "{url}: upstream status {status}"
+                )));
             }
             let mut out = pick_headers(upstream.headers(), &["content-type"]);
             out.extend(pick_headers(upstream.headers(), &PASSTHROUGH_HEADERS));

@@ -65,7 +65,11 @@ pub fn provider_url(provider: &Value) -> Option<&str> {
 }
 
 /// load base → expand `<<` → resolve → [load profile → expand → resolve → merge] (design §4).
-pub async fn run(config: &Config, loader: &Loader, profile: &Profile) -> Result<Resolved, AppError> {
+pub async fn run(
+    config: &Config,
+    loader: &Loader,
+    profile: &Profile,
+) -> Result<Resolved, AppError> {
     let base = loader.load(&config.base_config).await?;
     let mut doc = parse_doc(&base.body, "base config")?;
     let mut candidates = resolve_doc(&doc, &config.base_config)?;
@@ -76,30 +80,45 @@ pub async fn run(config: &Config, loader: &Loader, profile: &Profile) -> Result<
         let pdoc = parse_doc(&fetched.body, "profile")?;
         // Only providers whose `url` the profile sets are re-resolved; others keep the base's.
         candidates.extend(resolve_doc(&pdoc, &src)?);
-        doc = merge(doc, pdoc)
-            .map_err(|e| AppError::internal("cannot merge profile", format!("{}: {e}", profile.name)))?;
+        doc = merge(doc, pdoc).map_err(|e| {
+            AppError::internal("cannot merge profile", format!("{}: {e}", profile.name))
+        })?;
     }
 
     let mut targets = Targets::new();
     for (kind, name, _) in url_providers(&doc)? {
         let target = candidates.remove(&(kind, name.clone())).ok_or_else(|| {
-            AppError::internal("cannot resolve provider", format!("{} {name}: no candidate", kind.key()))
+            AppError::internal(
+                "cannot resolve provider",
+                format!("{} {name}: no candidate", kind.key()),
+            )
         })?;
         let target = target.map_err(|e| AppError::bad_request("unsupported provider url", e))?;
         targets.insert((kind, name), target);
     }
-    Ok(Resolved { config: doc, base_headers: base.headers.clone(), targets })
+    Ok(Resolved {
+        config: doc,
+        base_headers: base.headers.clone(),
+        targets,
+    })
 }
 
 /// `(kind, name, url)` of every provider with a string `url`.
 fn url_providers(doc: &Mapping) -> Result<Vec<(Kind, String, &str)>, AppError> {
     let mut out = Vec::new();
     for kind in Kind::ALL {
-        let Some(Value::Mapping(providers)) = doc.get(kind.key()) else { continue };
+        let Some(Value::Mapping(providers)) = doc.get(kind.key()) else {
+            continue;
+        };
         for (key, provider) in providers {
-            let Some(url) = provider_url(provider) else { continue };
+            let Some(url) = provider_url(provider) else {
+                continue;
+            };
             let name = provider_name(key).ok_or_else(|| {
-                AppError::internal("invalid provider name", format!("{}: non-scalar key", kind.key()))
+                AppError::internal(
+                    "invalid provider name",
+                    format!("{}: non-scalar key", kind.key()),
+                )
             })?;
             out.push((kind, name, url));
         }
@@ -141,8 +160,11 @@ fn expand_merge_keys(value: &mut Value) -> Result<(), String> {
                 return Ok(());
             }
             let old = std::mem::take(map);
-            let explicit: HashSet<Value> =
-                old.keys().filter(|k| k.as_str() != Some("<<")).cloned().collect();
+            let explicit: HashSet<Value> = old
+                .keys()
+                .filter(|k| k.as_str() != Some("<<"))
+                .cloned()
+                .collect();
             for (key, value) in old {
                 if key.as_str() != Some("<<") {
                     map.insert(key, value);
@@ -207,7 +229,10 @@ mod tests {
     #[derive(Default)]
     struct Hits(std::sync::Mutex<HashMap<String, usize>>, AtomicUsize);
 
-    async fn serve_file(State(hits): State<Arc<Hits>>, UrlPath(file): UrlPath<String>) -> (StatusCode, String) {
+    async fn serve_file(
+        State(hits): State<Arc<Hits>>,
+        UrlPath(file): UrlPath<String>,
+    ) -> (StatusCode, String) {
         hits.1.fetch_add(1, Ordering::SeqCst);
         *hits.0.lock().unwrap().entry(file.clone()).or_default() += 1;
         match file.as_str() {
@@ -225,11 +250,16 @@ mod tests {
 
     async fn upstream() -> (Url, Arc<Hits>) {
         let hits = Arc::new(Hits::default());
-        let app = Router::new().route("/c/{file}", axum::routing::get(serve_file)).with_state(hits.clone());
+        let app = Router::new()
+            .route("/c/{file}", axum::routing::get(serve_file))
+            .with_state(hits.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        (Url::parse(&format!("http://{addr}/c/base.yml")).unwrap(), hits)
+        (
+            Url::parse(&format!("http://{addr}/c/base.yml")).unwrap(),
+            hits,
+        )
     }
 
     fn config(base: &Url, ttl: u64) -> (Config, Loader) {
@@ -263,9 +293,18 @@ mod tests {
         let (c, loader) = config(&base, 60);
         let out = run(&c, &loader, profile(&c, "work")).await.unwrap();
         let root = base.join("./").unwrap();
-        assert_eq!(out.targets[&(Kind::Rule, "r".into())], Target::Remote(root.join("rules/r.yaml").unwrap()));
-        assert_eq!(out.targets[&(Kind::Rule, "corp".into())], Target::Remote(root.join("p/corp.yaml").unwrap()));
-        assert_eq!(out.config["rule-providers"]["r"]["interval"], Value::from(60));
+        assert_eq!(
+            out.targets[&(Kind::Rule, "r".into())],
+            Target::Remote(root.join("rules/r.yaml").unwrap())
+        );
+        assert_eq!(
+            out.targets[&(Kind::Rule, "corp".into())],
+            Target::Remote(root.join("p/corp.yaml").unwrap())
+        );
+        assert_eq!(
+            out.config["rule-providers"]["r"]["interval"],
+            Value::from(60)
+        );
         assert_eq!(out.config["rules"].as_sequence().unwrap().len(), 2);
 
         // Second run is served from the TTL cache.
