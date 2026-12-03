@@ -55,6 +55,7 @@ mod tests {
             name: name.into(),
             token: "t k&".into(),
             merge: true,
+            root: name.into(),
         }
     }
 

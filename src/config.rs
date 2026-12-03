@@ -37,11 +37,13 @@ struct RawConfig {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawProfile {
-    token: String,
+    token: Option<String>,
     merge: Option<bool>,
+    extends: Option<String>,
 }
 
-/// A `profiles` entry: either a bare token string or a full `{ token, merge }` map (design §1).
+/// A `profiles` entry: either a bare token string or a full `{ token, merge, extends }` map
+/// (design §1).
 struct ProfileEntry(RawProfile);
 
 impl<'de> Deserialize<'de> for ProfileEntry {
@@ -52,7 +54,7 @@ impl<'de> Deserialize<'de> for ProfileEntry {
             type Value = ProfileEntry;
 
             fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("a token string or a map with `token` and optional `merge`")
+                f.write_str("a token string or a map with `token`, `merge`, `extends`")
             }
 
             fn visit_str<E: de::Error>(self, s: &str) -> Result<ProfileEntry, E> {
@@ -60,7 +62,11 @@ impl<'de> Deserialize<'de> for ProfileEntry {
             }
 
             fn visit_string<E: de::Error>(self, token: String) -> Result<ProfileEntry, E> {
-                Ok(ProfileEntry(RawProfile { token, merge: None }))
+                Ok(ProfileEntry(RawProfile {
+                    token: Some(token),
+                    merge: None,
+                    extends: None,
+                }))
             }
 
             fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<ProfileEntry, A::Error> {
@@ -77,7 +83,10 @@ impl<'de> Deserialize<'de> for ProfileEntry {
 pub struct Profile {
     pub name: String,
     pub token: String,
+    /// Resolved after `extends` (design §2).
     pub merge: bool,
+    /// The profile whose `{root}.yml` is merged: the `extends` target, else the profile itself.
+    pub root: String,
 }
 
 #[derive(Debug)]
@@ -138,33 +147,48 @@ impl Config {
         };
 
         let mut profiles: Vec<Profile> = Vec::with_capacity(raw.profiles.len());
-        for (name, ProfileEntry(p)) in raw.profiles {
-            if !valid_profile_name(&name) {
+        for (name, ProfileEntry(p)) in &raw.profiles {
+            if !valid_profile_name(name) {
                 return Err(err(format!(
                     "profile {name:?}: name must match ^[A-Za-z0-9_-]{{1,64}}$"
                 )));
             }
-            if p.token.trim().is_empty() {
+            if p.token.as_ref().is_some_and(|t| t.trim().is_empty()) {
                 return Err(err(format!("profile {name:?}: token must not be empty")));
             }
-            if let Some(other) = profiles.iter().find(|q| q.token == p.token) {
-                return Err(err(format!(
-                    "profile {name:?}: token duplicates profile {:?}",
-                    other.name
-                )));
-            }
-            let merge = if name == DEFAULT_PROFILE {
-                if p.merge.is_some() {
-                    return Err(err("profile \"default\": `merge` must not be set"));
+            let (root, parent) = match &p.extends {
+                None => (name, None),
+                Some(parent) => {
+                    if parent == name {
+                        return Err(err(format!("profile {name:?}: must not extend itself")));
+                    }
+                    let Some(ProfileEntry(q)) = raw.profiles.get(parent) else {
+                        return Err(err(format!(
+                            "profile {name:?}: extends unknown profile {parent:?}"
+                        )));
+                    };
+                    if q.extends.is_some() {
+                        return Err(err(format!(
+                            "profile {name:?}: cannot extend {parent:?}, which itself uses `extends`"
+                        )));
+                    }
+                    (parent, Some(q))
                 }
-                false
-            } else {
-                p.merge.unwrap_or(true)
             };
+            // Own value wins, then the parent's; the fallback default belongs to the root.
+            // A parent never uses `extends`, so it must carry its own token (checked on its turn).
+            let Some(token) = p.token.as_ref().or(parent.and_then(|q| q.token.as_ref())) else {
+                return Err(err(format!("profile {name:?}: token is required")));
+            };
+            let merge = p
+                .merge
+                .or(parent.and_then(|q| q.merge))
+                .unwrap_or(root != DEFAULT_PROFILE);
             profiles.push(Profile {
-                name,
-                token: p.token,
+                name: name.clone(),
+                token: token.clone(),
                 merge,
+                root: root.clone(),
             });
         }
 
@@ -179,37 +203,32 @@ impl Config {
         })
     }
 
-    /// Steps of design §3.1: missing token → 401; unknown token → 403; malformed `p` → 400;
-    /// `p` (default: `default`) not matching the token's profile → 403.
+    /// Steps of design §3.1: missing token → 401; malformed `p` → 400; `p` (default: `default`)
+    /// unknown or its token not matching → 403. Tokens may be shared via `extends`, so `p` picks
+    /// the profile and only its token is compared in constant time.
     pub fn authorize(&self, token: Option<&str>, p: Option<&str>) -> Result<&Profile, AppError> {
         let token = token
             .filter(|t| !t.is_empty())
             .ok_or_else(AppError::unauthorized)?;
-        let profile = self
-            .find_by_token(token)
-            .ok_or_else(|| AppError::forbidden("invalid token"))?;
-        let name = p.unwrap_or(DEFAULT_PROFILE);
-        if !valid_profile_name(name) {
-            return Err(AppError::bad_request(
-                "invalid profile name",
-                "invalid profile name",
-            ));
-        }
-        if profile.name != name {
-            return Err(AppError::forbidden("profile mismatch"));
-        }
-        Ok(profile)
-    }
+        let name = p
+            .map(|name| {
+                if valid_profile_name(name) {
+                    Ok(name)
+                } else {
+                    Err(AppError::bad_request(
+                        "invalid profile name",
+                        "invalid profile name",
+                    ))
+                }
+            })
+            .transpose()?
+            .unwrap_or(DEFAULT_PROFILE);
 
-    /// Compares against every token without short-circuiting.
-    fn find_by_token(&self, token: &str) -> Option<&Profile> {
-        let mut found = None;
-        for p in &self.profiles {
-            if bool::from(p.token.as_bytes().ct_eq(token.as_bytes())) {
-                found = Some(p);
-            }
-        }
-        found
+        self.profiles
+            .iter()
+            .find(|profile| profile.name == name)
+            .filter(|profile| bool::from(profile.token.as_bytes().ct_eq(token.as_bytes())))
+            .ok_or_else(|| AppError::forbidden("invalid token"))
     }
 }
 
@@ -274,8 +293,14 @@ mod tests {
     }
 
     #[test]
-    fn rejects_duplicate_token() {
-        assert!(parse("  a:\n    token: x\n  b:\n    token: x\n").is_err());
+    fn duplicate_tokens_resolve_by_p() {
+        let c = parse("  a: x\n  b: {token: x, merge: false}\n").unwrap();
+        assert_eq!(c.authorize(Some("x"), Some("a")).unwrap().name, "a");
+        assert_eq!(c.authorize(Some("x"), Some("b")).unwrap().name, "b");
+        assert_eq!(
+            status(c.authorize(Some("x"), Some("c"))),
+            StatusCode::FORBIDDEN
+        );
     }
 
     #[test]
@@ -290,9 +315,56 @@ mod tests {
     }
 
     #[test]
-    fn rejects_explicit_merge_on_default() {
-        assert!(parse("  default:\n    token: x\n    merge: false\n").is_err());
-        assert!(parse("  default:\n    token: x\n    merge: true\n").is_err());
+    fn default_may_set_merge() {
+        let c = parse("  default:\n    token: x\n    merge: true\n").unwrap();
+        assert!(c.profiles[0].merge);
+        assert_eq!(c.profiles[0].root, "default");
+    }
+
+    #[test]
+    fn extends_inherits_settings() {
+        let c = parse(concat!(
+            "  default: d\n",
+            "  work: w\n",
+            "  guest: {token: g, merge: false}\n",
+            "  team: {extends: work}\n",
+            "  team-off: {token: t2, extends: work, merge: false}\n",
+            "  visitor: {token: v, extends: guest}\n",
+            "  alias: {token: a, extends: default}\n",
+        ))
+        .unwrap();
+        let get = |n: &str| c.profiles.iter().find(|p| p.name == n).unwrap();
+        assert!(get("team").merge);
+        assert_eq!(get("team").root, "work");
+        assert_eq!(get("team").token, "w");
+        assert!(!get("team-off").merge);
+        assert!(!get("visitor").merge);
+        assert!(!get("alias").merge);
+        assert_eq!(get("alias").root, "default");
+        assert_eq!(get("work").root, "work");
+        // Shared token: (token, p) picks the profile.
+        assert_eq!(c.authorize(Some("w"), Some("team")).unwrap().name, "team");
+        assert_eq!(c.authorize(Some("w"), Some("work")).unwrap().name, "work");
+        assert_eq!(
+            c.authorize(Some("t2"), Some("team-off")).unwrap().name,
+            "team-off"
+        );
+        assert_eq!(
+            status(c.authorize(Some("t2"), Some("work"))),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(status(c.authorize(Some("w"), None)), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn rejects_bad_extends() {
+        assert!(parse("  a: {token: x, extends: nope}\n").is_err());
+        assert!(parse("  a: {token: x, extends: a}\n").is_err());
+        assert!(
+            parse("  a: x\n  b: {token: y, extends: a}\n  c: {token: z, extends: b}\n").is_err()
+        );
+        assert!(parse("  a: {token: x, extends: b}\n  b: {token: y, extends: a}\n").is_err());
+        assert!(parse("  a: {merge: false}\n").is_err());
     }
 
     #[test]
@@ -313,7 +385,6 @@ mod tests {
         assert!(parse("  a: ''\n").is_err());
         assert!(parse("  a:\n").is_err());
         assert!(parse("  a: [x]\n").is_err());
-        assert!(parse("  a: x\n  b:\n    token: x\n").is_err());
         assert!(parse("  a:\n    token: x\n    tokn: y\n").is_err());
     }
 
@@ -334,6 +405,11 @@ mod tests {
         );
         assert_eq!(
             status(c.authorize(Some("b"), Some("../work"))),
+            StatusCode::BAD_REQUEST
+        );
+        // Format is checked before the token.
+        assert_eq!(
+            status(c.authorize(Some("zzz"), Some("../work"))),
             StatusCode::BAD_REQUEST
         );
     }

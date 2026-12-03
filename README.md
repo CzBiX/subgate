@@ -4,7 +4,7 @@
 
 - 把配置中 `rule-providers`、`proxy-providers` 的 `url` 重写为本服务地址，客户端看不到原始 URL；
 - 支持 profile：按 `p` 参数额外读取 `{p}.yml` 并 merge 到 base config，也可以只做访问控制；
-- 每个 profile 一个独立 token，可单独发放、单独吊销。
+- 每个 profile 一个 token，可单独发放、单独吊销；`extends` 的 profile 可共用被继承者的 token。
 
 完整规格见 [DESIGN.md](DESIGN.md)。
 
@@ -44,15 +44,16 @@ docker run -p 8080:8080 -v "$PWD/conf:/app" ghcr.io/czbix/subgate
 | `profile-dir` | 否 | base config 所在目录 | `{p}.yml` 所在目录，本地路径或 URL |
 | `cache-ttl` | 否 | `60` | 在线 base/profile 缓存秒数，`0` 不缓存 |
 | `user-agent` | 否 | `subgate/<version>` | 拉取 base/profile 的 UA |
-| `profiles` | 否 | | profile 名 → token 字符串，或 `{ token, merge }`；可混用 |
+| `profiles` | 否 | | profile 名 → token 字符串，或 `{ token, merge, extends }`；可混用 |
 
 本地相对路径相对 cwd 解析。
 
 ### Profile
 
-- `default`：不带 `p` 的请求使用，直接返回 base config，不能写 `merge`。
-- `merge: true`（默认）：读取 `{profile-dir}/{p}.yml` 并 merge。
-- `merge: false`：不读取 `{p}.yml`，输出与 `default` 相同，只是 token 不同。
+- `default`：不带 `p` 的请求使用；`merge` 默认 `false`，直接返回 base config，写 `merge: true` 则读取 `default.yml`。
+- `merge: true`（非 `default` 的默认值）：读取 `{profile-dir}/{p}.yml` 并 merge。
+- `merge: false`：不读取 `{p}.yml`，直接返回 base config，只是 token 不同。
+- `extends: work`：继承 `work` 的全部设置，包括 `token` 和读取 `work.yml`；自己写的字段优先（自写 `token` 即可独立吊销）。只支持一层，`work` 自己不能再写 `extends`。
 
 profile 文件示例（`profiles/work.yml`）：
 
@@ -85,7 +86,7 @@ rule-providers:
 https://sub.example.com/clash/sub?token=change-me-work-token&p=work
 ```
 
-`p` 缺省即 `default`。`p` 必须与 token 所属的 profile 一致，否则返回 403。重写后的 provider url 形如：
+`p` 缺省即 `default`。`p` 必须是持有该 token 的 profile 之一，否则返回 403。重写后的 provider url 形如：
 
 ```
 {public-url}/provider/rule/{name}?token={token}&p={p}

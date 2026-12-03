@@ -75,7 +75,7 @@ pub async fn run(
     let mut candidates = resolve_doc(&doc, &config.base_config)?;
 
     if profile.merge {
-        let src = config.profile_dir.child(&format!("{}.yml", profile.name));
+        let src = config.profile_dir.child(&format!("{}.yml", profile.root));
         let fetched = loader.load(&src).await?;
         let pdoc = parse_doc(&fetched.body, "profile")?;
         // Only providers whose `url` the profile sets are re-resolved; others keep the base's.
@@ -244,6 +244,7 @@ mod tests {
                 StatusCode::OK,
                 "prepend-rules: ['DOMAIN,a.com,DIRECT']\nrule-providers:\n  r: {interval: 60}\n  corp: {type: http, url: ./p/corp.yaml}\n".into(),
             ),
+            "default.yml" => (StatusCode::OK, "mode: global\n".into()),
             _ => (StatusCode::NOT_FOUND, String::new()),
         }
     }
@@ -264,7 +265,7 @@ mod tests {
 
     fn config(base: &Url, ttl: u64) -> (Config, Loader) {
         let text = format!(
-            "base-config: {base}\ncache-ttl: {ttl}\nprofiles:\n  default: {{token: d}}\n  work: {{token: w}}\n  guest: {{token: g, merge: false}}\n  missing: {{token: m}}\n"
+            "base-config: {base}\ncache-ttl: {ttl}\nprofiles:\n  default: {{token: d}}\n  work: {{token: w}}\n  team: {{extends: work}}\n  guest: {{token: g, merge: false}}\n  missing: {{token: m}}\n"
         );
         let config = Config::parse(&text, Path::new("/")).unwrap();
         let loader = Loader::new(config.user_agent.clone(), config.cache_ttl).unwrap();
@@ -285,6 +286,18 @@ mod tests {
         assert_eq!(out.targets.len(), 1);
         run(&c, &loader, profile(&c, "default")).await.unwrap();
         assert_eq!(hits.0.lock().unwrap().get("default.yml"), None);
+    }
+
+    #[tokio::test]
+    async fn default_with_merge_true_reads_default_file() {
+        let (base, hits) = upstream().await;
+        let text =
+            format!("base-config: {base}\nprofiles:\n  default: {{token: d, merge: true}}\n");
+        let c = Config::parse(&text, Path::new("/")).unwrap();
+        let loader = Loader::new(c.user_agent.clone(), c.cache_ttl).unwrap();
+        let out = run(&c, &loader, profile(&c, "default")).await.unwrap();
+        assert_eq!(hits.0.lock().unwrap()["default.yml"], 1);
+        assert_eq!(out.config["mode"], Value::from("global"));
     }
 
     #[tokio::test]
@@ -311,6 +324,16 @@ mod tests {
         run(&c, &loader, profile(&c, "work")).await.unwrap();
         assert_eq!(hits.0.lock().unwrap()["base.yml"], 1);
         assert_eq!(hits.0.lock().unwrap()["work.yml"], 1);
+    }
+
+    #[tokio::test]
+    async fn extends_reads_parent_profile_file() {
+        let (base, hits) = upstream().await;
+        let (c, loader) = config(&base, 0);
+        let out = run(&c, &loader, profile(&c, "team")).await.unwrap();
+        assert_eq!(hits.0.lock().unwrap()["work.yml"], 1);
+        assert_eq!(hits.0.lock().unwrap().get("team.yml"), None);
+        assert_eq!(out.config["rules"].as_sequence().unwrap().len(), 2);
     }
 
     #[tokio::test]

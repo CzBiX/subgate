@@ -21,12 +21,12 @@ cache-ttl: 60
 # 可选。拉取 base/profile 时使用的 User-Agent，默认 subgate/<version>。
 user-agent: clash.meta
 
-# 每个 profile 一个独立 token，token 必须全局唯一。
+# 每个 profile 一个 token；token 可以重复，多个 profile 共用时按 p 区分。
 # profile 名须匹配 ^[A-Za-z0-9_-]{1,64}$。
-# 每项可简写为 token 字符串，或写成 { token, merge } map，两种写法可混用。
+# 每项可简写为 token 字符串，或写成 { token, merge, extends } map，两种写法可混用。
 profiles:
-  # 不带 p 参数的请求使用 default；它永远直接返回 base config，不能写 merge。
-  # 不配置 default 则不带 p 的请求一律拒绝。
+  # 不带 p 参数的请求使用 default；merge 默认 false，直接返回 base config。
+  # 写 merge: true 时读取 default.yml。不配置 default 则不带 p 的请求一律拒绝。
   default: change-me-default-token
 
   # merge 默认 true：读取 {profile-dir}/work.yml 并 merge 到 base config。
@@ -37,3 +37,8 @@ profiles:
   guest:
     token: change-me-guest-token
     merge: false
+
+  # extends 继承另一个 profile 的全部设置，包括 token（此处读取 work.yml、用 work 的 token）；
+  # 自己写的字段优先，写了 token 即可独立吊销；只支持一层继承，被继承的 profile 不能再写 extends。
+  team:
+    extends: work

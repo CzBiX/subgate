@@ -4,7 +4,7 @@
 
 - 把 `rule-providers` / `proxy-providers` 的 `url` 重写为本服务地址，隐藏原始 URL；
 - 支持 profile：按 `p` 参数额外读取 `{p}.yml` 并 merge 到 base config（可按 profile 关闭，仅做访问控制）；
-- 每个 profile 一个独立 token。
+- 每个 profile 有自己的 token，可通过 `extends` 与被继承的 profile 共用。
 
 ## 1. 服务配置文件
 
@@ -25,18 +25,24 @@ profiles:
   guest:
     token: 31e8c2...
     merge: false        # 仅访问控制：不读取 guest.yml，直接返回 base config
+  team:
+    extends: work       # 继承 work 的全部设置（含 token）：merge 为 true，读取 work.yml
 ```
 
 - `base-config`、`profile-dir` 为本地相对路径时，相对 cwd 解析。
 - `profile-dir` 缺省时取 base config 所在目录（本地）或 URL base（在线）。
 - `public-url` 缺省时按请求推导：`{X-Forwarded-Proto | http}://{X-Forwarded-Host | Host}`。
-- `profiles` 每项可写成字符串（即 `token`，`merge` 取默认值）或 `{ token, merge }` map，两种写法可混用。
+- `profiles` 每项可写成字符串（即 `token`，其余字段取默认值）或 `{ token, merge, extends }` map，两种写法可混用。
 
 ## 2. Profiles 校验（任一失败即退出）
 
 - profile 名匹配 `^[A-Za-z0-9_-]{1,64}$`（同时防止 `{p}.yml` 路径穿越）；
-- `token` 必填、非空、全局唯一；
-- `merge` 可选，默认 `true`；`default` 为保留名，永不 merge，不读取 `default.yml`，对其显式写 `merge` 视为配置错误；
+- `token` 非空，未写 `extends` 时必填；不要求唯一，多个 profile 共用同一 token 时按 `p` 区分（§3.1）；
+- `merge` 可选；`default` 默认 `false`（直接返回 base config），其他 profile 默认 `true`；`default` 写 `merge: true` 时读取 `default.yml`；
+- `extends` 可选，值为另一个 profile 名：继承其全部设置，包括 `token` 与 merge 的文件（读取 `{extends}.yml` 而非 `{p}.yml`）；自己显式写的字段优先；未写的字段取被继承 profile 的最终值（`merge` 含其默认值）；
+- `extends` 只支持一层：目标必须存在、不能是自身、自身不能再写 `extends`；`default` 同样可写 `extends`，也可被继承；
+- 继承来的 token 与被继承者共用，持有该 token 可分别以两个 profile 名访问；吊销被继承者的 token 会同时影响未自写 token 的继承者；
+- 重写 URL 中的 `p` 始终使用 profile 自己的名字；
 - 未配置 `default` 则不带 `p` 的请求一律拒绝。
 
 ## 3. HTTP 接口
@@ -50,8 +56,8 @@ profiles:
 ### 3.1 鉴权
 
 1. 缺少 `token` → 401。
-2. 以常量时间比较遍历 token 表，找到对应 profile；找不到 → 403。
-3. `p` 缺省视为 `default`；`p` 与 token 对应的 profile 不一致 → 403。
+2. `p` 缺省视为 `default`；`p` 不符合 profile 名格式 → 400（先于 token 校验）。
+3. 按 `p` 找到 profile，以常量时间比较其 token；profile 不存在或 token 不符 → 403（不区分两者）。profile 名不视为机密（会出现在订阅 URL 中），不防时序探测。
 
 `/provider` 与 `/sub` 使用同一套鉴权，重写出的 URL 自带当前 profile 的 token。
 
@@ -62,9 +68,9 @@ profiles:
 ```
 load base ──► expand `<<` ──► resolve provider urls (相对 base 位置)
                                          │
-                          profile.merge == false ? ──► 是：跳过，不发起任何 {p}.yml 请求
+                          profile.merge == false ? ──► 是：跳过，不发起任何 profile 文件请求
                                          │ 否
-load {p}.yml ──► expand `<<` ──► resolve provider urls (相对 profile 文件位置)
+load {root}.yml ──► expand `<<` ──► resolve provider urls (相对 profile 文件位置)
                                          │
                                    merge(base, profile)
                                          │
@@ -75,7 +81,7 @@ load {p}.yml ──► expand `<<` ──► resolve provider urls (相对 profi
 
 先 resolve 再 merge 的原因：profile 只覆盖某个 provider 的 `interval` 等字段时，`url` 保持 base 中解析好的地址；profile 覆盖 `url` 时，按 profile 文件位置解析。
 
-`merge: false` 的 profile 与 `default` 输出内容相同，区别仅在于 token 与重写 URL 中的 `p`，便于独立发放、独立吊销。
+`merge: false` 的 profile 与未 merge 的 `default` 输出内容相同，区别仅在于 token 与重写 URL 中的 `p`，便于独立发放、独立吊销。同理，`extends` 同一 profile 的多个 profile 输出相同；各自写 token 即可独立吊销。
 
 ### 4.1 加载 Source
 
@@ -87,7 +93,7 @@ enum Source {
 ```
 
 - base config：`base-config`。
-- profile：`{profile-dir}/{p}.yml`，仅当该 profile `merge` 为 `true` 时加载；在线时即 `Url::join("{p}.yml")`。
+- profile：`{profile-dir}/{root}.yml`，仅当该 profile `merge` 为 `true` 时加载；`root` 为 `extends` 目标，未写 `extends` 时为 `p` 本身；在线时即 `Url::join("{root}.yml")`。
 - 文件不存在 / 上游 404 → 返回 404；其他上游错误 → 502。
 - Remote 的 base/profile 按 URL 做内存缓存（TTL = `cache-ttl`），缓存内容为 body 及第 6 节列出的透传响应头。
 - 拉取 base/profile 时使用 `user-agent`。
@@ -193,7 +199,7 @@ url: {public-url}/provider/{rule|proxy}/{percent-encode(name)}?token={token}[&p=
 ```
 src/
   main.rs       # 读取 cwd/config.yml、初始化、启动服务
-  config.rs     # 服务配置结构、默认值、profiles 校验、常量时间 token 查找
+  config.rs     # 服务配置结构、默认值、profiles 校验、鉴权（常量时间 token 比较）
   source.rs     # Source、相对地址解析、穿越检查、本地/远程读取、TTL 缓存
   merge.rs      # 深度合并 + prepend/append
   pipeline.rs   # 加载 → 展开 → resolve → merge，产出 resolved config
@@ -206,6 +212,6 @@ src/
 
 - `merge`：map 递归、数组替换、类型冲突覆盖、prepend/append、目标非数组报错。
 - `source`：Remote 相对 join、Local 相对拼接、`../` 穿越拒绝、非法 url 形式拒绝。
-- `config`：重复 token / 非法名 / `default` 显式写 `merge` 启动失败；`merge` 默认值；`p` 不匹配 403。
-- `pipeline`：`merge: false` 的 profile 不发起 `{p}.yml` 读取（mock 上游计数为 0）。
+- `config`：非法名 / 无 `extends` 且缺 token / `extends` 目标不存在、指向自身或多层继承时启动失败；`merge` 默认值（`default` 为 `false`）与 `extends` 继承（含 token）、自身字段优先；共用 token 时按 `p` 区分 profile；`p` 不匹配 403。
+- `pipeline`：`merge: false` 的 profile 不发起 `{p}.yml` 读取（mock 上游计数为 0）；`extends` 的 profile 读取被继承者的文件。
 - 集成测试：本地 base + profile + 本地 provider 文件，以及用本地 axum 起的 mock 上游，验证 `/sub` 输出不含原始 URL、`/provider` 透传内容与 UA/响应头。
