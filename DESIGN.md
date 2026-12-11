@@ -21,10 +21,10 @@ user-agent: clash.meta                              # 可选，拉取 base/profi
 profiles:
   default: 9f2c4e...    # 简写：值为字符串即 token；不带 p 参数时使用
   work:
-    token: 7ab1d0...    # merge 默认 true：读取 work.yml 并 merge
+    token: 7ab1d0...
+    merge: true         # 读取 work.yml 并 merge
   guest:
-    token: 31e8c2...
-    merge: false        # 仅访问控制：不读取 guest.yml，直接返回 base config
+    token: 31e8c2...    # merge 默认 false：仅访问控制，不读取 guest.yml，直接返回 base config
   team:
     extends: work       # 继承 work 的全部设置（含 token）：merge 为 true，读取 work.yml
 ```
@@ -38,7 +38,7 @@ profiles:
 
 - profile 名匹配 `^[A-Za-z0-9_-]{1,64}$`（同时防止 `{p}.yml` 路径穿越）；
 - `token` 非空，未写 `extends` 时必填；不要求唯一，多个 profile 共用同一 token 时按 `p` 区分（§3.1）；
-- `merge` 可选；`default` 默认 `false`（直接返回 base config），其他 profile 默认 `true`；`default` 写 `merge: true` 时读取 `default.yml`；
+- `merge` 可选，默认 `false`（不读取 `{p}.yml`，直接返回 base config）；写 `merge: true` 时读取 `{p}.yml`（`default` 即 `default.yml`）；
 - `extends` 可选，值为另一个 profile 名：继承其全部设置，包括 `token` 与 merge 的文件（读取 `{extends}.yml` 而非 `{p}.yml`）；自己显式写的字段优先；未写的字段取被继承 profile 的最终值（`merge` 含其默认值）；
 - `extends` 只支持一层：目标必须存在、不能是自身、自身不能再写 `extends`；`default` 同样可写 `extends`，也可被继承；
 - 继承来的 token 与被继承者共用，持有该 token 可分别以两个 profile 名访问；吊销被继承者的 token 会同时影响未自写 token 的继承者；

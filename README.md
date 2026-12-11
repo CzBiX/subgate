@@ -50,9 +50,9 @@ docker run -p 8080:8080 -v "$PWD/conf:/app" ghcr.io/czbix/subgate
 
 ### Profile
 
-- `default`：不带 `p` 的请求使用；`merge` 默认 `false`，直接返回 base config，写 `merge: true` 则读取 `default.yml`。
-- `merge: true`（非 `default` 的默认值）：读取 `{profile-dir}/{p}.yml` 并 merge。
-- `merge: false`：不读取 `{p}.yml`，直接返回 base config，只是 token 不同。
+- `merge` 默认 `false`：不读取 `{p}.yml`，直接返回 base config，只是 token 不同（只做访问控制）。
+- `merge: true`：读取 `{profile-dir}/{p}.yml` 并 merge；`default` 写 `merge: true` 则读取 `default.yml`。
+- `default`：不带 `p` 的请求使用。
 - `extends: work`：继承 `work` 的全部设置，包括 `token` 和读取 `work.yml`；自己写的字段优先（自写 `token` 即可独立吊销）。只支持一层，`work` 自己不能再写 `extends`。
 
 profile 文件示例（`profiles/work.yml`）：

@@ -265,7 +265,7 @@ mod tests {
 
     fn config(base: &Url, ttl: u64) -> (Config, Loader) {
         let text = format!(
-            "base-config: {base}\ncache-ttl: {ttl}\nprofiles:\n  default: {{token: d}}\n  work: {{token: w}}\n  team: {{extends: work}}\n  guest: {{token: g, merge: false}}\n  missing: {{token: m}}\n"
+            "base-config: {base}\ncache-ttl: {ttl}\nprofiles:\n  default: {{token: d}}\n  work: {{token: w, merge: true}}\n  team: {{extends: work}}\n  guest: {{token: g}}\n  missing: {{token: m, merge: true}}\n"
         );
         let config = Config::parse(&text, Path::new("/")).unwrap();
         let loader = Loader::new(config.user_agent.clone(), config.cache_ttl).unwrap();

@@ -103,7 +103,7 @@ async fn local_base_with_profile() {
     write(dir, "profiles/corp.yaml", "payload: [corp.example.com]\n");
     let base = start(
         dir,
-        "base-config: conf/base.yml\nprofile-dir: ./profiles\npublic-url: https://sub.example.com/clash\nprofiles:\n  default: {token: dtok}\n  work: {token: wtok}\n  guest: {token: gtok, merge: false}\n",
+        "base-config: conf/base.yml\nprofile-dir: ./profiles\npublic-url: https://sub.example.com/clash\nprofiles:\n  default: {token: dtok}\n  work: {token: wtok, merge: true}\n  guest: {token: gtok}\n",
     )
     .await;
 
@@ -219,7 +219,7 @@ async fn remote_base_headers_and_derived_public_url() {
     let tmp = tempfile::tempdir().unwrap();
     let base = start(
         tmp.path(),
-        &format!("base-config: http://{up}/remote/base.yml\nuser-agent: clash.meta\nprofiles:\n  default: {{token: d}}\n  work: {{token: w}}\n"),
+        &format!("base-config: http://{up}/remote/base.yml\nuser-agent: clash.meta\nprofiles:\n  default: {{token: d}}\n  work: {{token: w, merge: true}}\n"),
     )
     .await;
 

@@ -175,15 +175,12 @@ impl Config {
                     (parent, Some(q))
                 }
             };
-            // Own value wins, then the parent's; the fallback default belongs to the root.
+            // Own value wins, then the parent's; `merge` falls back to false.
             // A parent never uses `extends`, so it must carry its own token (checked on its turn).
             let Some(token) = p.token.as_ref().or(parent.and_then(|q| q.token.as_ref())) else {
                 return Err(err(format!("profile {name:?}: token is required")));
             };
-            let merge = p
-                .merge
-                .or(parent.and_then(|q| q.merge))
-                .unwrap_or(root != DEFAULT_PROFILE);
+            let merge = p.merge.or(parent.and_then(|q| q.merge)).unwrap_or(false);
             profiles.push(Profile {
                 name: name.clone(),
                 token: token.clone(),
@@ -259,15 +256,15 @@ mod tests {
 
     #[test]
     fn defaults() {
-        let c = parse("  default:\n    token: a\n  work:\n    token: b\n  guest:\n    token: c\n    merge: false\n").unwrap();
+        let c = parse("  default:\n    token: a\n  work:\n    token: b\n  guest:\n    token: c\n    merge: true\n").unwrap();
         assert_eq!(c.listen, "0.0.0.0:8080");
         assert_eq!(c.cache_ttl, Duration::from_secs(60));
         assert_eq!(c.base_config, Source::Local("/srv/./base.yml".into()));
         assert_eq!(c.profile_dir, Source::Local("/srv/.".into()));
         let merge = |n: &str| c.profiles.iter().find(|p| p.name == n).unwrap().merge;
         assert!(!merge("default"));
-        assert!(merge("work"));
-        assert!(!merge("guest"));
+        assert!(!merge("work"));
+        assert!(merge("guest"));
     }
 
     #[test]
@@ -325,7 +322,7 @@ mod tests {
     fn extends_inherits_settings() {
         let c = parse(concat!(
             "  default: d\n",
-            "  work: w\n",
+            "  work: {token: w, merge: true}\n",
             "  guest: {token: g, merge: false}\n",
             "  team: {extends: work}\n",
             "  team-off: {token: t2, extends: work, merge: false}\n",
@@ -370,13 +367,13 @@ mod tests {
     #[test]
     fn accepts_shorthand_token_mixed_with_map() {
         let c =
-            parse("  default: a\n  work: b\n  guest:\n    token: c\n    merge: false\n").unwrap();
+            parse("  default: a\n  work: b\n  guest:\n    token: c\n    merge: true\n").unwrap();
         let get = |n: &str| c.profiles.iter().find(|p| p.name == n).unwrap();
         assert_eq!(get("default").token, "a");
         assert!(!get("default").merge);
         assert_eq!(get("work").token, "b");
-        assert!(get("work").merge);
-        assert!(!get("guest").merge);
+        assert!(!get("work").merge);
+        assert!(get("guest").merge);
         assert_eq!(c.authorize(Some("b"), Some("work")).unwrap().name, "work");
     }
 
